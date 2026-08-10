@@ -130,8 +130,8 @@ class SwipeBackdrop final : public QWidget {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
 
-        const QColor idle(92, 94, 98, 130);
-        const QColor danger(220, 38, 38, 245);
+        const QColor idle(43, 32, 19, 130);    // MaterialAmber surface-container #2B2013
+        const QColor danger(224, 120, 91, 245); // MaterialAmber urgent #E0785B
         const QColor color = interpolateColor(idle, danger, m_deleteProgress);
         painter.setPen(QPen(color, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         painter.setBrush(Qt::NoBrush);
@@ -190,23 +190,23 @@ class TranscodeProgressOverlay final : public QWidget {
 
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.fillRect(rect(), QColor(0, 0, 0, 105));
+        painter.fillRect(rect(), QColor(32, 23, 9, 155));  // MaterialAmber surface
 
         const int available = std::max(32, std::min(width(), height()) - 20);
         const int side = std::min(kTranscodeProgressRingSize, available);
         const QRectF ring((width() - side) / 2.0, (height() - side) / 2.0, side, side);
         const double penWidth = std::clamp(side / 13.0, 4.0, 9.0);
 
-        painter.setPen(QPen(QColor(255, 255, 255, 72), penWidth, Qt::SolidLine, Qt::RoundCap));
+        painter.setPen(QPen(QColor(242, 227, 200, 72), penWidth, Qt::SolidLine, Qt::RoundCap));  // on-surface
         painter.drawArc(ring, 0, 360 * 16);
 
         if (!m_failed) {
-            painter.setPen(QPen(QColor(59, 130, 246, 235), penWidth, Qt::SolidLine, Qt::RoundCap));
+            painter.setPen(QPen(QColor(224, 178, 91, 235), penWidth, Qt::SolidLine, Qt::RoundCap));  // primary
             painter.drawArc(ring, 90 * 16, static_cast<int>(-360 * 16 * m_progress));
-            painter.setPen(QPen(QColor(147, 197, 253, 245), penWidth, Qt::SolidLine, Qt::RoundCap));
+            painter.setPen(QPen(QColor(246, 223, 180, 245), penWidth, Qt::SolidLine, Qt::RoundCap));  // on-primary-container
             painter.drawArc(ring, static_cast<int>((90.0 - m_rotation) * 16.0), -62 * 16);
         } else {
-            painter.setPen(QPen(QColor(248, 113, 113, 235), penWidth, Qt::SolidLine, Qt::RoundCap));
+            painter.setPen(QPen(QColor(224, 120, 91, 235), penWidth, Qt::SolidLine, Qt::RoundCap));  // urgent
             painter.drawArc(ring, 0, 360 * 16);
         }
 
@@ -214,7 +214,7 @@ class TranscodeProgressOverlay final : public QWidget {
         font.setBold(true);
         font.setPointSize(std::clamp(side / 5, 12, 28));
         painter.setFont(font);
-        painter.setPen(QColor(255, 255, 255, 245));
+        painter.setPen(QColor(242, 227, 200, 245));  // on-surface #F2E3C8
         const QString text = m_failed ? QStringLiteral("Failed") : QStringLiteral("%1%").arg(static_cast<int>(std::round(m_progress * 100.0)));
         painter.drawText(ring, Qt::AlignCenter, text);
     }
