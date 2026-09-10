@@ -8,6 +8,7 @@
 #include <LayerShellQt/Window>
 
 #include <QApplication>
+#include <QColor>
 #include <QCommandLineParser>
 #include <QCursor>
 #include <QDir>
@@ -25,6 +26,7 @@
 #include <QLocalSocket>
 #include <functional>
 #include <QPaintEvent>
+#include <QPalette>
 #include <QPainter>
 #include <QPixmap>
 #include <QProcess>
@@ -35,6 +37,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 #include <sys/stat.h>
@@ -130,8 +133,9 @@ bool trustedDirectory(const QString& path) {
 }
 
 struct DispatchCommandResult {
-    bool    success = false;
-    QString error;
+    bool       success = false;
+    QString    error;
+    QByteArray output;
 };
 
 QString compactProcessErrorText(const QByteArray& stderrData, const QByteArray& stdoutData, const QString& fallback) {
@@ -152,7 +156,7 @@ bool hyprctlOutputHasError(const QByteArray& stderrData, const QByteArray& stdou
         stdoutText.startsWith(QStringLiteral("error:"), Qt::CaseInsensitive);
 }
 
-DispatchCommandResult runHyprctl(const QStringList& args, const QString& fallbackError) {
+DispatchCommandResult runHyprctl(const QStringList& args, const QString& fallbackError, int timeoutMs = 5000) {
     const QString hyprctl = hyprcapture::ui::trustedSystemProgram(QStringLiteral("hyprctl"));
     if (hyprctl.isEmpty())
         return {.success = false, .error = QStringLiteral("hyprctl unavailable")};
@@ -162,18 +166,83 @@ DispatchCommandResult runHyprctl(const QStringList& args, const QString& fallbac
     process.setArguments(args);
     process.setProcessEnvironment(hyprcapture::ui::trustedProcessEnvironment());
     process.start();
-    if (!process.waitForStarted(1000))
+    if (!process.waitForStarted(std::min(1000, timeoutMs)))
         return {.success = false, .error = QStringLiteral("hyprctl start failed")};
-    if (!process.waitForFinished(5000)) {
+    if (!process.waitForFinished(timeoutMs)) {
         process.kill();
-        process.waitForFinished(500);
+        process.waitForFinished(std::min(500, timeoutMs));
         return {.success = false, .error = QStringLiteral("hyprctl timeout")};
     }
     const QByteArray stderrData = process.readAllStandardError();
     const QByteArray stdoutData = process.readAllStandardOutput();
     if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 && !hyprctlOutputHasError(stderrData, stdoutData))
-        return {.success = true};
+        return {.success = true, .output = stdoutData};
     return {.success = false, .error = compactProcessErrorText(stderrData, stdoutData, fallbackError)};
+}
+
+// Hyprland reports every colour option as an "AARRGGBB <angle>[, ...]" gradient,
+// e.g. "ffe0b25b 0deg". Only the first stop is needed to derive the UI palette.
+std::optional<QColor> parseHyprlandColor(const QByteArray& json) {
+    const QString gradient = QJsonDocument::fromJson(json).object().value(QStringLiteral("gradient")).toString();
+    const QString first = gradient.section(QLatin1Char(','), 0, 0).trimmed().section(QLatin1Char(' '), 0, 0);
+    if (first.size() != 8)
+        return std::nullopt;
+    bool       ok = false;
+    const uint argb = first.toUInt(&ok, 16);
+    return ok ? std::optional<QColor>(QColor::fromRgba(argb)) : std::nullopt;
+}
+
+// Read once per overlay launch, so the timeout is kept far below the general
+// hyprctl budget: a wedged compositor must not delay the capture overlay.
+std::optional<QColor> hyprlandColorOption(const QString& option) {
+    constexpr int kGetOptionTimeoutMs = 300;
+    const auto    result = runHyprctl({QStringLiteral("-j"), QStringLiteral("getoption"), option},
+                                      QStringLiteral("getoption failed"), kGetOptionTimeoutMs);
+    return result.success ? parseHyprlandColor(result.output) : std::nullopt;
+}
+
+QColor mixColor(const QColor& a, const QColor& b, double amount) {
+    const auto mix = [amount](int av, int bv) { return static_cast<int>(std::lround(av * (1.0 - amount) + bv * amount)); };
+    return QColor(mix(a.red(), b.red()), mix(a.green(), b.green()), mix(a.blue(), b.blue()));
+}
+
+// Derives the UI palette from Hyprland's window border colours so the capture
+// toolbar and its popups follow the compositor theme instead of Qt's default
+// light palette. When the colours cannot be read the ambient palette is kept,
+// so a missing or slow hyprctl is a no-op rather than a visual regression.
+void applyHyprlandThemePalette() {
+    const auto active = hyprlandColorOption(QStringLiteral("general:col.active_border"));
+    const auto inactive = hyprlandColorOption(QStringLiteral("general:col.inactive_border"));
+    if (!active && !inactive)
+        return;
+
+    const QColor accent = active.value_or(QColor(224, 178, 91));
+    const QColor deep = inactive.value_or(QColor(55, 43, 27));
+    const QColor window = mixColor(deep, Qt::black, 0.45);
+    const QColor base = mixColor(deep, Qt::black, 0.65);
+    const QColor button = mixColor(deep, Qt::black, 0.25);
+    const QColor text = mixColor(accent, Qt::white, 0.62);
+    const QColor muted = mixColor(text, window, 0.45);
+    const QColor onAccent = mixColor(accent, Qt::black, 0.78);
+
+    QPalette palette = QApplication::palette();
+    palette.setColor(QPalette::Window, window);
+    palette.setColor(QPalette::WindowText, text);
+    palette.setColor(QPalette::Base, base);
+    palette.setColor(QPalette::AlternateBase, window);
+    palette.setColor(QPalette::Text, text);
+    palette.setColor(QPalette::Button, button);
+    palette.setColor(QPalette::ButtonText, text);
+    palette.setColor(QPalette::BrightText, Qt::white);
+    palette.setColor(QPalette::PlaceholderText, muted);
+    palette.setColor(QPalette::Highlight, accent);
+    palette.setColor(QPalette::HighlightedText, onAccent);
+    palette.setColor(QPalette::ToolTipBase, button);
+    palette.setColor(QPalette::ToolTipText, text);
+    palette.setColor(QPalette::Disabled, QPalette::WindowText, muted);
+    palette.setColor(QPalette::Disabled, QPalette::Text, muted);
+    palette.setColor(QPalette::Disabled, QPalette::ButtonText, muted);
+    QApplication::setPalette(palette);
 }
 
 QString luaStringLiteral(const QString& value) {
@@ -868,6 +937,9 @@ int main(int argc, char** argv) {
         {"record-active", "Show recording controls as active."},
     });
     parser.process(app);
+    // Applied after the parser so --help/--version never pay for the theme
+    // lookup, and before any widget is built so the palette is inherited.
+    applyHyprlandThemePalette();
 
     if (hasArgument(argc, argv, "--thumbnail-window")) {
         const QString thumbnailPath = parser.value("thumbnail-window");

@@ -791,6 +791,14 @@ QIcon iconFromSvg(const char* svg, int logicalSize = kModeIconSize, double rotat
     if (rotationDegrees != 0.0)
         painter.rotate(rotationDegrees);
     renderer.render(&painter, QRectF(-logicalSize / 2.0, -logicalSize / 2.0, logicalSize, logicalSize));
+    // The source SVGs are monochrome dark glyphs, some relying on the SVG
+    // default fill. Recolour the rendered alpha mask to the palette foreground
+    // so the icons stay legible when the toolbar follows a dark palette. The
+    // identity transform switches to device pixels, covering the whole pixmap.
+    painter.setTransform(QTransform());
+    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    painter.fillRect(QRect(0, 0, pixmap.width(), pixmap.height()), QApplication::palette().color(QPalette::WindowText));
+    painter.end();
     return QIcon(pixmap);
 }
 
